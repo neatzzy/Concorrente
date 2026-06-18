@@ -1,0 +1,645 @@
+% ======================================================================
+% ESQUELETO DE RELATÓRIO — Simulação Concorrente Malphite + Yasuo
+% Como usar:
+%   1) Edite os comandos na seção "DADOS DO TRABALHO" abaixo (capa).
+%   2) Cada seção tem um parágrafo inicial (ponto de partida) seguido de
+%      uma lista "Pontos a desenvolver" — substitua/expanda por texto
+%      corrido. Apague as listas de orientação na versão final.
+%   3) O apêndice já contém o código-fonte completo dos 6 arquivos do
+%      projeto; ele NÃO conta nas 4 páginas do corpo do relatório.
+%   4) Capa e Sumário também não contam nas 4 páginas pedidas.
+% ======================================================================
+
+\documentclass[12pt,a4paper]{article}
+
+% ===================== PACOTES =====================
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[provide=*,brazilian]{babel}
+\usepackage[left=3cm,right=2cm,top=3cm,bottom=2cm]{geometry}
+\usepackage{indentfirst}
+\usepackage{setspace}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+
+% ===================== CONFIGURAÇÃO DE CÓDIGO (listings) =====================
+\definecolor{codebg}{rgb}{0.96,0.96,0.96}
+\definecolor{codegreen}{rgb}{0,0.5,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.4,0,0.6}
+
+\lstdefinestyle{cstyle}{
+    language=C,
+    backgroundcolor=\color{codebg},
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\color{blue}\bfseries,
+    commentstyle=\color{codegreen}\itshape,
+    stringstyle=\color{codepurple},
+    numbers=left,
+    numberstyle=\tiny\color{codegray},
+    numbersep=8pt,
+    breaklines=true,
+    showstringspaces=false,
+    tabsize=4,
+    frame=single,
+    captionpos=b
+}
+\lstset{style=cstyle}
+
+\setstretch{1.5}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    citecolor=black,
+    urlcolor=blue
+}
+
+% ===================== DADOS DO TRABALHO (EDITAR AQUI) =====================
+\newcommand{\nomeUniversidade}{Universidade de Brasília}
+\newcommand{\nomeCurso}{Ciência da Computação}
+\newcommand{\nomeDisciplina}{CIC0202 - Programação Concorrente}
+\newcommand{\nomeProfessor}{Eduardo Adilio Pelinson Alchieri}
+\newcommand{\tituloTrabalho}{Simulação Concorrente de um Combo Malphite + Yasuo com Threads POSIX}
+\newcommand{\nomeAlunoA}{Élvis Corrêa Miranda Júnior 241038700}
+\newcommand{\cidadeData}{Brasília, 18 de junho de 2026}
+
+\begin{document}
+
+% ======================================================================
+% CAPA (não conta nas 4 páginas)
+% ======================================================================
+\begin{titlepage}
+    \centering
+    \vspace*{1cm}
+    {\large \nomeUniversidade \par}
+    {\large \nomeCurso \par}
+    {\large \nomeDisciplina \par}
+    \vspace{4cm}
+    {\Huge \bfseries \tituloTrabalho \par}
+    \vspace{4cm}
+    {\large \nomeAlunoA \par}
+    \vfill
+    {\large Professor(a): \nomeProfessor \par}
+    \vspace{1cm}
+    {\large \cidadeData \par}
+\end{titlepage}
+
+% Sumário (não conta nas 4 páginas)
+\tableofcontents
+\newpage
+
+% ======================================================================
+% INTRODUÇÃO
+% ======================================================================
+\section{Introdução}
+
+Este trabalho apresenta a implementação de uma simulação concorrente, em
+linguagem C com a biblioteca POSIX Threads, do combo de eliminação entre os
+campeões Malphite e Yasuo do jogo \textit{League of Legends}. O sistema
+modela dois Malphites e dois Yasuos atuando contra um time de cinco
+inimigos, coordenados por três threads auxiliares responsáveis pela
+regeneração de mana, pela expiração do efeito de suspensão aérea
+(\textit{knock-up}) e pelo respawn dos inimigos derrotados.
+
+\textit{Pontos a desenvolver:}
+\begin{itemize}
+    \item Contextualizar brevemente a mecânica do jogo que motiva o
+    problema (Malphite suspende o inimigo no ar; Yasuo aplica o
+    \textit{ultimate} enquanto o inimigo está suspenso).
+    \item Declarar o objetivo do trabalho: implementar e demonstrar
+    mecanismos de exclusão mútua, sincronização condicional e
+    sincronização por evento (produtor-consumidor) em um cenário com
+    múltiplas threads concorrentes.
+    \item Citar as primitivas de sincronização empregadas
+    (\texttt{mutex\_jogo}, \texttt{cond\_mana}, \texttt{sem\_oportunidade})
+    e os atores do sistema (2 Malphites, 2 Yasuos, 5 inimigos, 3 threads
+    de sistema).
+    \item Apresentar, em uma frase, o roteiro das próximas seções do
+    relatório.
+\end{itemize}
+
+% ======================================================================
+% FORMALIZAÇÃO DO PROBLEMA PROPOSTO
+% ======================================================================
+\section{Formalização do Problema Proposto}
+
+\subsection{Entidades e Estados do Sistema}
+
+O estado do jogo é representado por três estruturas de dados globais
+compartilhadas entre todas as threads: o vetor de inimigos
+\texttt{time\_inimigo[0..4]}, com atributos de vida, status de vivo/morto,
+status de suspensão aérea e marcas de tempo; e os vetores de campeões
+\texttt{malphites[]} e \texttt{yasuos[]}, cada um com mana limitada por
+\texttt{MANA\_MAXIMA}.
+
+\textit{Pontos a desenvolver:}
+\begin{itemize}
+    \item Detalhar os campos da struct \texttt{Inimigo} (vida\_atual,
+    vivo, no\_ar, timestamp\_knockup, timestamp\_morte) e da struct
+    \texttt{Campeao} (mana\_atual, mana\_maxima).
+    \item Explicitar as constantes relevantes do problema:
+    \texttt{CUSTO\_KNOCKUP}, \texttt{CUSTO\_ULTIMATE\_YASUO},
+    \texttt{DANO\_ULTIMATE\_YASUO}, \texttt{TEMPO\_EXPIRACAO\_KNOCKUP\_S},
+    \texttt{TEMPO\_RESPAWN\_S}.
+\end{itemize}
+
+\subsection{Caracterização do Problema}
+
+O problema pode ser formalizado como uma variante do clássico
+Produtor-Consumidor com recurso de validade temporal limitada: Malphite
+``produz'' uma oportunidade de combo (inimigo suspenso no ar) e Yasuo a
+``consome'' por meio do \textit{ultimate}, porém essa oportunidade expira
+após \texttt{TEMPO\_EXPIRACAO\_KNOCKUP\_S} segundos caso não seja
+aproveitada a tempo.
+
+\textit{Pontos a desenvolver:}
+\begin{itemize}
+    \item Formalizar a relação produtor-consumidor: quem produz, o que é
+    produzido (o evento/oportunidade) e quem consome.
+    \item Destacar a particularidade da janela de validade temporal, que
+    diferencia este problema do Produtor-Consumidor clássico.
+\end{itemize}
+
+\subsection{Restrições de Concorrência}
+
+\textit{Pontos a desenvolver — liste e justifique cada restrição que o
+algoritmo precisa garantir:}
+\begin{itemize}
+    \item \textbf{Exclusão mútua} sobre todo o estado compartilhado
+    (vida/status dos inimigos, mana dos campeões), evitando condições de
+    corrida entre as $2+2+3$ threads concorrentes.
+    \item \textbf{Espera eficiente por recurso (mana)}: nenhuma thread
+    deve realizar espera ativa (\textit{busy-waiting}); deve bloquear até
+    a regeneração periódica liberar mana suficiente.
+    \item \textbf{Sinalização assíncrona evento-driven} entre produtor e
+    consumidor (knock-up $\rightarrow$ ultimate), sem necessidade de
+    \textit{polling} do lado do Yasuo.
+    \item \textbf{Tratamento de oportunidades obsoletas}: mais de um
+    Yasuo pode competir pelo mesmo inimigo no ar, ou a oportunidade pode
+    expirar antes de ser usada.
+    \item \textbf{Ciclo de vida do inimigo} (vivo $\rightarrow$ no ar
+    $\rightarrow$ atingido ou expirado $\rightarrow$ morto
+    $\rightarrow$ respawn), administrado por threads de sistema
+    independentes que também acessam o estado compartilhado.
+\end{itemize}
+
+\subsection{Critério de Corretude}
+
+\textit{Pontos a desenvolver:}
+\begin{itemize}
+    \item Definir o critério de corretude esperado para a solução:
+    ausência de \textit{deadlock}, ausência de \textit{race condition} e
+    ausência de espera ativa.
+\end{itemize}
+
+% ======================================================================
+% DESCRIÇÃO DO ALGORITMO DESENVOLVIDO
+% ======================================================================
+\section{Descrição do Algoritmo Desenvolvido para Solução do Problema Proposto}
+
+\subsection{Arquitetura Geral de Threads}
+
+A solução é organizada em cinco tipos de thread, distribuídos pelos
+arquivos do projeto, todos orquestrados a partir de \texttt{main.c}.
+
+\textit{Pontos a desenvolver — descreva o papel de cada thread:}
+\begin{itemize}
+    \item \texttt{thread\_malphite} (\texttt{malphite.c}): aguarda mana
+    suficiente em \texttt{cond\_mana}, escolhe um inimigo aleatório vivo
+    e no chão (\texttt{escolher\_inimigo\_vivo\_no\_chao}), debita mana,
+    marca \texttt{no\_ar = 1} e libera a oportunidade com
+    \texttt{sem\_post}, fora da seção crítica.
+    \item \texttt{thread\_yasuo} (\texttt{yasuo.c}): bloqueia em
+    \texttt{sem\_wait(sem\_oportunidade)}; ao despertar, revalida se
+    ainda há inimigo no ar (\texttt{encontrar\_inimigo\_no\_ar}) antes e
+    depois de esperar por mana, aplica o dano
+    (\texttt{DANO\_ULTIMATE\_YASUO}) e trata a morte do inimigo.
+    \item \texttt{thread\_regeneracao\_mana} (\texttt{sistema.c}): a cada
+    \texttt{INTERVALO\_REGEN\_MANA\_S} segundos regenera a mana de todos
+    os campeões e acorda todas as threads esperando em
+    \texttt{cond\_mana} via \texttt{pthread\_cond\_broadcast}.
+    \item \texttt{thread\_temporizador\_knockup} (\texttt{sistema.c}):
+    varre periodicamente os inimigos suspensos no ar e expira o efeito
+    após \texttt{TEMPO\_EXPIRACAO\_KNOCKUP\_S}.
+    \item \texttt{thread\_respawn} (\texttt{sistema.c}): varre os
+    inimigos mortos e os reativa após \texttt{TEMPO\_RESPAWN\_S}.
+\end{itemize}
+
+\subsection{Estruturas de Dados Compartilhadas}
+
+\textit{Pontos a desenvolver:}
+\begin{itemize}
+    \item Apresentar as structs \texttt{Inimigo} e \texttt{Campeao}
+    definidas em \texttt{combo.h} e as variáveis globais protegidas em
+    \texttt{globais.c}.
+    \item Explicar as funções auxiliares
+    \texttt{escolher\_inimigo\_vivo\_no\_chao} e
+    \texttt{encontrar\_inimigo\_no\_ar}.
+\end{itemize}
+
+\subsection{Primitivas de Sincronização e Justificativa}
+
+\textit{Pontos a desenvolver — justifique a escolha de cada primitiva:}
+\begin{itemize}
+    \item \texttt{mutex\_jogo}: protege todo o estado compartilhado
+    contra acesso concorrente.
+    \item \texttt{cond\_mana}: evita espera ativa por mana, permitindo
+    que Malphites e Yasuos durmam até serem notificados da regeneração.
+    \item \texttt{sem\_oportunidade}: desacopla produtor (Malphite) e
+    consumidor (Yasuo) sem necessidade de \textit{polling}.
+\end{itemize}
+
+\subsection{Decisões de Projeto e Casos de Borda}
+
+\textit{Pontos a desenvolver:}
+\begin{itemize}
+    \item Revalidação do alvo após despertar de
+    \texttt{pthread\_cond\_wait} — a oportunidade pode ter desaparecido
+    enquanto a thread esperava por mana.
+    \item Motivo de \texttt{sem\_post} ser chamado fora da região
+    crítica em \texttt{malphite.c}.
+    \item Tratamento de sinais ``obsoletos'' no semáforo, quando um
+    Yasuo acorda tarde demais e a oportunidade já expirou ou foi
+    aproveitada por outro Yasuo.
+\end{itemize}
+
+\subsection{Orquestração (main.c)}
+
+\textit{Pontos a desenvolver:}
+\begin{itemize}
+    \item Descrever a criação das threads em \texttt{main.c} e os
+    parâmetros configuráveis do sistema (\texttt{NUM\_MALPHITES},
+    \texttt{NUM\_YASUOS}, \texttt{NUM\_INIMIGOS}).
+    \item (Opcional) Incluir aqui um diagrama de estados do inimigo ou
+    um diagrama de sequência do fluxo Malphite $\to$ semáforo $\to$
+    Yasuo.
+\end{itemize}
+
+% ======================================================================
+% CONCLUSÃO
+% ======================================================================
+\section{Conclusão}
+
+A simulação implementada demonstra, na prática, a coordenação de múltiplas
+threads concorrentes por meio de três primitivas de sincronização
+complementares — mutex, variável de condição e semáforo — aplicadas a um
+cenário inspirado em uma mecânica real de jogo.
+
+\textit{Pontos a desenvolver:}
+\begin{itemize}
+    \item Retomar o objetivo do trabalho e avaliar se foi atingido.
+    \item Apontar as principais dificuldades de projeto (ex.: coordenar
+    três tipos de temporização — mana, knock-up, respawn — sem
+    inconsistências no estado compartilhado).
+    \item Indicar limitações e possíveis melhorias: temporizadores
+    orientados a evento em vez de varredura periódica, métricas de
+    desempenho, testes de carga com mais inimigos/campeões, \textit{fairness}
+    entre Yasuos concorrentes.
+    \item Encerrar com uma reflexão sobre os conceitos de concorrência
+    consolidados na prática.
+\end{itemize}
+
+% ======================================================================
+% REFERÊNCIAS
+% ======================================================================
+\begin{thebibliography}{9}
+
+\bibitem{silberschatz}
+SILBERSCHATZ, A.; GALVIN, P. B.; GAGNE, G. \textit{Operating System
+Concepts}. 10. ed. Hoboken: Wiley, 2018.
+
+\bibitem{tanenbaum}
+TANENBAUM, A. S.; BOS, H. \textit{Modern Operating Systems}. 4. ed.
+Boston: Pearson, 2014.
+
+\bibitem{kerrisk}
+KERRISK, M. \textit{The Linux Programming Interface}. San Francisco: No
+Starch Press, 2010.
+
+\bibitem{posix}
+THE OPEN GROUP. \textit{POSIX.1-2017 — pthread\_mutex\_lock,
+pthread\_cond\_wait, sem\_wait}. Disponível em:
+\url{https://pubs.opengroup.org/onlinepubs/9699919799/}. Acesso em: 18
+jun. 2026.
+
+\end{thebibliography}
+
+% ======================================================================
+% APÊNDICE — CÓDIGO-FONTE (não conta nas 4 páginas)
+% ======================================================================
+\newpage
+\appendix
+\section{Código-Fonte do Projeto}
+
+\subsection{combo.h}
+\begin{lstlisting}[style=cstyle, caption={combo.h}]
+#ifndef COMBO_H
+#define COMBO_H
+
+#include <pthread.h>
+#include <semaphore.h>
+#include <time.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+#define NUM_INIMIGOS  5
+#define NUM_MALPHITES 2
+#define NUM_YASUOS    2
+
+#define VIDA_MAXIMA_INIMIGO   1000
+#define MANA_MAXIMA           100
+#define REGEN_MANA_QTD        15
+
+#define CUSTO_KNOCKUP         60
+#define CUSTO_ULTIMATE_YASUO  100
+#define DANO_ULTIMATE_YASUO   400
+
+#define TEMPO_EXPIRACAO_KNOCKUP_S 3
+#define TEMPO_RESPAWN_S           5
+
+#define INTERVALO_REGEN_MANA_S    1
+#define VARREDURA_TEMPORIZADOR_S  1
+#define VARREDURA_RESPAWN_S       1
+
+typedef struct {
+    int    id;
+    int    vida_atual;
+    int    vivo;
+    int    no_ar;
+    time_t timestamp_knockup;
+    time_t timestamp_morte;
+} Inimigo;
+
+typedef struct {
+    int  id;
+    char nome[16];
+    int  mana_atual;
+    int  mana_maxima;
+} Campeao;
+
+extern Inimigo time_inimigo[NUM_INIMIGOS];
+extern Campeao malphites[NUM_MALPHITES];
+extern Campeao yasuos[NUM_YASUOS];
+
+extern pthread_mutex_t mutex_jogo;
+extern pthread_cond_t  cond_mana;
+extern sem_t           sem_oportunidade;
+
+void inicializar_estado(void);
+
+int escolher_inimigo_vivo_no_chao(void);
+int encontrar_inimigo_no_ar(void);
+
+void *thread_malphite(void *arg);
+void *thread_yasuo(void *arg);
+void *thread_regeneracao_mana(void *arg);
+void *thread_temporizador_knockup(void *arg);
+void *thread_respawn(void *arg);
+
+#endif
+\end{lstlisting}
+
+\subsection{globais.c}
+\begin{lstlisting}[style=cstyle, caption={globais.c}]
+#include "combo.h"
+
+Inimigo time_inimigo[NUM_INIMIGOS];
+Campeao malphites[NUM_MALPHITES];
+Campeao yasuos[NUM_YASUOS];
+
+pthread_mutex_t mutex_jogo = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t  cond_mana  = PTHREAD_COND_INITIALIZER;
+sem_t           sem_oportunidade;
+
+void inicializar_estado(void) {
+    for (int i = 0; i < NUM_INIMIGOS; i++) {
+        time_inimigo[i] = (Inimigo){ .id = i, .vida_atual = VIDA_MAXIMA_INIMIGO, .vivo = 1 };
+    }
+    for (int i = 0; i < NUM_MALPHITES; i++) {
+        malphites[i].id = i;
+        snprintf(malphites[i].nome, sizeof(malphites[i].nome), "Malphite-%d", i);
+        malphites[i].mana_atual = malphites[i].mana_maxima = MANA_MAXIMA;
+    }
+    for (int i = 0; i < NUM_YASUOS; i++) {
+        yasuos[i].id = i;
+        snprintf(yasuos[i].nome, sizeof(yasuos[i].nome), "Yasuo-%d", i);
+        yasuos[i].mana_atual = yasuos[i].mana_maxima = MANA_MAXIMA;
+    }
+    sem_init(&sem_oportunidade, 0, 0);
+}
+
+int escolher_inimigo_vivo_no_chao(void) {
+    int candidatos[NUM_INIMIGOS], total = 0;
+    for (int i = 0; i < NUM_INIMIGOS; i++) {
+        if (time_inimigo[i].vivo && !time_inimigo[i].no_ar)
+            candidatos[total++] = i;
+    }
+    return total == 0 ? -1 : candidatos[rand() % total];
+}
+
+int encontrar_inimigo_no_ar(void) {
+    for (int i = 0; i < NUM_INIMIGOS; i++) {
+        if (time_inimigo[i].vivo && time_inimigo[i].no_ar)
+            return i;
+    }
+    return -1;
+}
+\end{lstlisting}
+
+\subsection{main.c}
+\begin{lstlisting}[style=cstyle, caption={main.c}]
+#include "combo.h"
+
+int main(void) {
+    srand((unsigned int) time(NULL));
+    inicializar_estado();
+
+    pthread_t malphite_threads[NUM_MALPHITES];
+    pthread_t yasuo_threads[NUM_YASUOS];
+    pthread_t thread_regen, thread_timer, thread_resp;
+
+    int ids_malphite[NUM_MALPHITES];
+    int ids_yasuo[NUM_YASUOS];
+
+    printf("=== Ultimate combo concorrente ===\n\n");
+    printf("- Nro de inimigos: %d\n", NUM_INIMIGOS);
+    printf("- Nro de Yasuos: %d\n", NUM_YASUOS);
+    printf("- Nro de Malphites: %d\n\n", NUM_MALPHITES);
+
+    for (int i = 0; i < NUM_MALPHITES; i++) {
+        ids_malphite[i] = i;
+        pthread_create(&malphite_threads[i], NULL, thread_malphite, &ids_malphite[i]);
+    }
+    for (int i = 0; i < NUM_YASUOS; i++) {
+        ids_yasuo[i] = i;
+        pthread_create(&yasuo_threads[i], NULL, thread_yasuo, &ids_yasuo[i]);
+    }
+    pthread_create(&thread_regen, NULL, thread_regeneracao_mana, NULL);
+    pthread_create(&thread_timer, NULL, thread_temporizador_knockup, NULL);
+    pthread_create(&thread_resp,  NULL, thread_respawn, NULL);
+
+    while (1)
+        sleep(1);
+
+    return 0;
+}
+\end{lstlisting}
+
+\subsection{malphite.c}
+\begin{lstlisting}[style=cstyle, caption={malphite.c}]
+#include "combo.h"
+
+void *thread_malphite(void *arg) {
+    int id = *(int *) arg;
+    Campeao *eu = &malphites[id];
+
+    while (1) {
+        sleep(1 + rand() % 2);
+
+        pthread_mutex_lock(&mutex_jogo);
+
+        while (eu->mana_atual < CUSTO_KNOCKUP)
+            pthread_cond_wait(&cond_mana, &mutex_jogo);
+
+        int alvo = escolher_inimigo_vivo_no_chao();
+        if (alvo == -1) {
+            pthread_mutex_unlock(&mutex_jogo);
+            continue;
+        }
+
+        eu->mana_atual -= CUSTO_KNOCKUP;
+        time_inimigo[alvo].no_ar = 1;
+        time_inimigo[alvo].timestamp_knockup = time(NULL);
+
+        printf("[%s] suspendeu o Inimigo %d no ar! (mana: %d/%d)\n",
+               eu->nome, alvo, eu->mana_atual, MANA_MAXIMA);
+
+        pthread_mutex_unlock(&mutex_jogo);
+
+        // sem_post fora da regiao critica para nao bloquear Yasuo desnecessariamente
+        sem_post(&sem_oportunidade);
+    }
+    return NULL;
+}
+\end{lstlisting}
+
+\subsection{sistema.c}
+\begin{lstlisting}[style=cstyle, caption={sistema.c}]
+#include "combo.h"
+
+static inline int min(int a, int b) { return a < b ? a : b; }
+
+void *thread_regeneracao_mana(void *arg) {
+    (void) arg;
+    while (1) {
+        sleep(INTERVALO_REGEN_MANA_S);
+
+        pthread_mutex_lock(&mutex_jogo);
+        for (int i = 0; i < NUM_MALPHITES; i++)
+            malphites[i].mana_atual = min(malphites[i].mana_atual + REGEN_MANA_QTD, MANA_MAXIMA);
+        for (int i = 0; i < NUM_YASUOS; i++)
+            yasuos[i].mana_atual = min(yasuos[i].mana_atual + REGEN_MANA_QTD, MANA_MAXIMA);
+        pthread_cond_broadcast(&cond_mana);
+        pthread_mutex_unlock(&mutex_jogo);
+    }
+    return NULL;
+}
+
+void *thread_temporizador_knockup(void *arg) {
+    (void) arg;
+    while (1) {
+        sleep(VARREDURA_TEMPORIZADOR_S);
+
+        pthread_mutex_lock(&mutex_jogo);
+        time_t agora = time(NULL);
+        for (int i = 0; i < NUM_INIMIGOS; i++) {
+            if (time_inimigo[i].no_ar &&
+                (agora - time_inimigo[i].timestamp_knockup) >= TEMPO_EXPIRACAO_KNOCKUP_S) {
+                time_inimigo[i].no_ar = 0;
+                printf("[SISTEMA] Suspensao aerea do Inimigo %d expirou.\n", i);
+            }
+        }
+        pthread_mutex_unlock(&mutex_jogo);
+    }
+    return NULL;
+}
+
+void *thread_respawn(void *arg) {
+    (void) arg;
+    while (1) {
+        sleep(VARREDURA_RESPAWN_S);
+
+        pthread_mutex_lock(&mutex_jogo);
+        time_t agora = time(NULL);
+        for (int i = 0; i < NUM_INIMIGOS; i++) {
+            if (!time_inimigo[i].vivo &&
+                (agora - time_inimigo[i].timestamp_morte) >= TEMPO_RESPAWN_S) {
+                time_inimigo[i].vivo = 1;
+                time_inimigo[i].vida_atual = VIDA_MAXIMA_INIMIGO;
+                time_inimigo[i].no_ar = 0;
+                printf("[SISTEMA] Inimigo %d reapareceu com vida plena (%d HP)!\n", i, VIDA_MAXIMA_INIMIGO);
+            }
+        }
+        pthread_mutex_unlock(&mutex_jogo);
+    }
+    return NULL;
+}
+\end{lstlisting}
+
+\subsection{yasuo.c}
+\begin{lstlisting}[style=cstyle, caption={yasuo.c}]
+#include "combo.h"
+
+void *thread_yasuo(void *arg) {
+    int id = *(int *) arg;
+    Campeao *eu = &yasuos[id];
+
+    while (1) {
+        sem_wait(&sem_oportunidade);
+
+        pthread_mutex_lock(&mutex_jogo);
+
+        int alvo = encontrar_inimigo_no_ar();
+        if (alvo == -1) {
+            // knock-up expirou ou outro Yasuo agiu primeiro
+            pthread_mutex_unlock(&mutex_jogo);
+            continue;
+        }
+
+        while (eu->mana_atual < CUSTO_ULTIMATE_YASUO) {
+            pthread_cond_wait(&cond_mana, &mutex_jogo);
+            alvo = encontrar_inimigo_no_ar();
+            if (alvo == -1) break;
+        }
+
+        if (alvo == -1 || eu->mana_atual < CUSTO_ULTIMATE_YASUO) {
+            pthread_mutex_unlock(&mutex_jogo);
+            continue;
+        }
+
+        eu->mana_atual -= CUSTO_ULTIMATE_YASUO;
+        time_inimigo[alvo].no_ar = 0;
+        time_inimigo[alvo].vida_atual -= DANO_ULTIMATE_YASUO;
+
+        int vida = time_inimigo[alvo].vida_atual > 0 ? time_inimigo[alvo].vida_atual : 0;
+        printf("[%s] ULTIMATE COMBO no Inimigo %d! Dano: %d (vida: %d)\n",
+               eu->nome, alvo, DANO_ULTIMATE_YASUO, vida);
+
+        if (time_inimigo[alvo].vida_atual <= 0) {
+            time_inimigo[alvo].vida_atual = 0;
+            time_inimigo[alvo].vivo = 0;
+            time_inimigo[alvo].timestamp_morte = time(NULL);
+            printf("[SISTEMA] Inimigo %d derrotado! Respawn em %ds.\n", alvo, TEMPO_RESPAWN_S);
+        }
+
+        pthread_mutex_unlock(&mutex_jogo);
+    }
+    return NULL;
+}
+\end{lstlisting}
+
+\end{document}
