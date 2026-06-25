@@ -96,30 +96,13 @@
 % ======================================================================
 \section{Introdução}
 
-Este trabalho apresenta a implementação de uma simulação concorrente, em
-linguagem C com a biblioteca POSIX Threads, do combo de eliminação entre os
-campeões Malphite e Yasuo do jogo \textit{League of Legends}. O sistema
-modela dois Malphites e dois Yasuos atuando contra um time de cinco
-inimigos, coordenados por três threads auxiliares responsáveis pela
-regeneração de mana, pela expiração do efeito de suspensão aérea
-(\textit{knock-up}) e pelo respawn dos inimigos derrotados.
+Este trabalho descreve a implementação em C, com uso da biblioteca POSIX Threads (pthreads), de uma simulação concorrente inspirada em uma mecânica do jogo \textit{League of Legends}. O cenário escolhido é o combo entre os personagens Malphite e Yasuo contra um time de cinco inimigos.
 
-\textit{Pontos a desenvolver:}
-\begin{itemize}
-    \item Contextualizar brevemente a mecânica do jogo que motiva o
-    problema (Malphite suspende o inimigo no ar; Yasuo aplica o
-    \textit{ultimate} enquanto o inimigo está suspenso).
-    \item Declarar o objetivo do trabalho: implementar e demonstrar
-    mecanismos de exclusão mútua, sincronização condicional e
-    sincronização por evento (produtor-consumidor) em um cenário com
-    múltiplas threads concorrentes.
-    \item Citar as primitivas de sincronização empregadas
-    (\texttt{mutex\_jogo}, \texttt{cond\_mana}, \texttt{sem\_oportunidade})
-    e os atores do sistema (2 Malphites, 2 Yasuos, 5 inimigos, 3 threads
-    de sistema).
-    \item Apresentar, em uma frase, o roteiro das próximas seções do
-    relatório.
-\end{itemize}
+No jogo, o Malphite possui uma habilidade que arremessa inimigos para o alto (efeito chamado de \textit{knock-up}). O Yasuo, por sua vez, só pode ativar sua habilidade suprema (\textit{ultimate}) enquanto o alvo estiver suspenso no ar. Como a janela de tempo é curta, o Yasuo precisa agir rapidamente antes que o inimigo caia de volta ao chão.
+
+O objetivo do projeto é modelar essa dinâmica usando conceitos de programação concorrente. O sistema é composto por diversas threads executando em paralelo: threads que representam os Malphites e os Yasuos, e threads de controle responsáveis por gerenciar as regras do ambiente, como a regeneração de mana, o controle do tempo no ar e o renascimento dos inimigos eliminados.
+
+Como todas as threads compartilham e modificam os mesmos dados — a vida dos inimigos e a mana dos personagens —, foi necessário implementar mecanismos de sincronização. O trabalho demonstra na prática o uso de exclusão mútua (\texttt{mutex} para proteger regiões críticas), sincronização condicional (\texttt{cond\_var} para evitar espera ativa por recursos) e sincronização por eventos (\texttt{semáforos} para sinalizar ao Yasuo no exato momento em que um inimigo é jogado para o ar).
 
 % ======================================================================
 % FORMALIZAÇÃO DO PROBLEMA PROPOSTO
@@ -128,72 +111,40 @@ regeneração de mana, pela expiração do efeito de suspensão aérea
 
 \subsection{Entidades e Estados do Sistema}
 
-O estado do jogo é representado por três estruturas de dados globais
-compartilhadas entre todas as threads: o vetor de inimigos
-\texttt{time\_inimigo[0..4]}, com atributos de vida, status de vivo/morto,
-status de suspensão aérea e marcas de tempo; e os vetores de campeões
-\texttt{malphites[]} e \texttt{yasuos[]}, cada um com mana limitada por
-\texttt{MANA\_MAXIMA}.
+O estado da simulação é mantido em variáveis globais acessíveis por todas as threads. O time adversário é representado pelo vetor \texttt{time\_inimigo}, com cinco posições. Cada elemento é uma \texttt{struct Inimigo} contendo: o ID, a vida atual, os status de vivo e de suspensão no ar, e duas marcações de tempo (\texttt{timestamp}) que registram quando o inimigo foi jogado para o alto e quando foi eliminado.
 
-\textit{Pontos a desenvolver:}
+Os campeões são representados pelos vetores \texttt{malphites} e \texttt{yasuos}, cada um com duas posições. Ambos utilizam a \texttt{struct Campeao}, que armazena o nome e a mana atual. A mana é limitada a 100 pontos e funciona como o recurso necessário para executar habilidades.
+
+O comportamento do sistema é definido por algumas constantes:
 \begin{itemize}
-    \item Detalhar os campos da struct \texttt{Inimigo} (vida\_atual,
-    vivo, no\_ar, timestamp\_knockup, timestamp\_morte) e da struct
-    \texttt{Campeao} (mana\_atual, mana\_maxima).
-    \item Explicitar as constantes relevantes do problema:
-    \texttt{CUSTO\_KNOCKUP}, \texttt{CUSTO\_ULTIMATE\_YASUO},
-    \texttt{DANO\_ULTIMATE\_YASUO}, \texttt{TEMPO\_EXPIRACAO\_KNOCKUP\_S},
-    \texttt{TEMPO\_RESPAWN\_S}.
+    \item \texttt{CUSTO\_KNOCKUP}: o Malphite gasta 60 de mana para suspender um inimigo no ar.
+    \item \texttt{CUSTO\_ULTIMATE\_YASUO}: o Yasuo gasta 100 de mana para usar o ultimate.
+    \item \texttt{DANO\_ULTIMATE\_YASUO}: o ataque causa 400 de dano; os inimigos começam com 1000 de vida.
+    \item \textbf{Tempos}: o inimigo permanece no ar por 3 segundos (\texttt{TEMPO\_EXPIRACAO\_KNOCKUP\_S}) e, após ser eliminado, reaparece após 5 segundos (\texttt{TEMPO\_RESPAWN\_S}).
 \end{itemize}
 
 \subsection{Caracterização do Problema}
 
-O problema pode ser formalizado como uma variante do clássico
-Produtor-Consumidor com recurso de validade temporal limitada: Malphite
-``produz'' uma oportunidade de combo (inimigo suspenso no ar) e Yasuo a
-``consome'' por meio do \textit{ultimate}, porém essa oportunidade expira
-após \texttt{TEMPO\_EXPIRACAO\_KNOCKUP\_S} segundos caso não seja
-aproveitada a tempo.
+Na teoria de sistemas concorrentes, o problema se encaixa no modelo clássico de \textbf{Produtor-Consumidor}, com a particularidade de que o produto tem prazo de validade.
 
-\textit{Pontos a desenvolver:}
-\begin{itemize}
-    \item Formalizar a relação produtor-consumidor: quem produz, o que é
-    produzido (o evento/oportunidade) e quem consome.
-    \item Destacar a particularidade da janela de validade temporal, que
-    diferencia este problema do Produtor-Consumidor clássico.
-\end{itemize}
+O Malphite é o produtor: em vez de inserir um item em um buffer, ele altera o estado de um inimigo, definindo a variável \texttt{no\_ar} como verdadeira. O Yasuo é o consumidor, responsável por identificar esse inimigo e aplicar o dano. A diferença em relação ao modelo padrão é que, se o Yasuo não agir dentro de 3 segundos, a oportunidade expira automaticamente, pois a thread de temporização retorna o inimigo ao chão.
 
 \subsection{Restrições de Concorrência}
 
-\textit{Pontos a desenvolver — liste e justifique cada restrição que o
-algoritmo precisa garantir:}
+Para que a simulação funcione corretamente, o código precisa satisfazer as seguintes restrições:
+
 \begin{itemize}
-    \item \textbf{Exclusão mútua} sobre todo o estado compartilhado
-    (vida/status dos inimigos, mana dos campeões), evitando condições de
-    corrida entre as $2+2+3$ threads concorrentes.
-    \item \textbf{Espera eficiente por recurso (mana)}: nenhuma thread
-    deve realizar espera ativa (\textit{busy-waiting}); deve bloquear até
-    a regeneração periódica liberar mana suficiente.
-    \item \textbf{Sinalização assíncrona evento-driven} entre produtor e
-    consumidor (knock-up $\rightarrow$ ultimate), sem necessidade de
-    \textit{polling} do lado do Yasuo.
-    \item \textbf{Tratamento de oportunidades obsoletas}: mais de um
-    Yasuo pode competir pelo mesmo inimigo no ar, ou a oportunidade pode
-    expirar antes de ser usada.
-    \item \textbf{Ciclo de vida do inimigo} (vivo $\rightarrow$ no ar
-    $\rightarrow$ atingido ou expirado $\rightarrow$ morto
-    $\rightarrow$ respawn), administrado por threads de sistema
-    independentes que também acessam o estado compartilhado.
+    \item \textbf{Exclusão mútua:} Com 7 threads modificando e lendo simultaneamente as variáveis de vida e mana, há risco de duas threads operarem sobre a mesma posição de memória ao mesmo tempo, produzindo resultados inconsistentes.
+    \item \textbf{Ausência de espera ativa (\textit{busy-waiting}):} Quando um personagem não possui mana suficiente, ele não deve ficar em um laço \texttt{while (mana < custo)} consumindo CPU inutilmente. A thread deve ser suspensa e acordada apenas quando houver recursos disponíveis.
+    \item \textbf{Sinalização de eventos:} O Yasuo não deve verificar continuamente o vetor de inimigos em busca de alvos no ar. Ele deve permanecer bloqueado e ser notificado no instante em que o Malphite executar o \textit{knock-up}.
+    \item \textbf{Concorrência por oportunidades:} Na presença de múltiplos Yasuos, todos podem ser acordados para o mesmo alvo. O código deve garantir que apenas um consiga atacar, e que os demais reconheçam que a oportunidade foi consumida.
+    \item \textbf{Independência das rotinas de sistema:} As threads responsáveis pela regeneração de mana, pela expiração do \textit{knock-up} e pelo respawn dos inimigos rodam em segundo plano e precisam acessar as variáveis compartilhadas sem interferir no fluxo dos ataques.
 \end{itemize}
 
 \subsection{Critério de Corretude}
 
-\textit{Pontos a desenvolver:}
-\begin{itemize}
-    \item Definir o critério de corretude esperado para a solução:
-    ausência de \textit{deadlock}, ausência de \textit{race condition} e
-    ausência de espera ativa.
-\end{itemize}
+A solução é considerada correta se satisfizer três requisitos: ausência de bloqueios irreversíveis (\textit{deadlocks}), ausência de resultados imprevisíveis causados por acessos concorrentes não controlados (\textit{race conditions}), e uso eficiente do processador, sem espera ativa.
+
 
 % ======================================================================
 % DESCRIÇÃO DO ALGORITMO DESENVOLVIDO
@@ -202,105 +153,53 @@ algoritmo precisa garantir:}
 
 \subsection{Arquitetura Geral de Threads}
 
-A solução é organizada em cinco tipos de thread, distribuídos pelos
-arquivos do projeto, todos orquestrados a partir de \texttt{main.c}.
+O programa é composto por cinco tipos de threads, organizados nos diferentes arquivos do projeto:
 
-\textit{Pontos a desenvolver — descreva o papel de cada thread:}
 \begin{itemize}
-    \item \texttt{thread\_malphite} (\texttt{malphite.c}): aguarda mana
-    suficiente em \texttt{cond\_mana}, escolhe um inimigo aleatório vivo
-    e no chão (\texttt{escolher\_inimigo\_vivo\_no\_chao}), debita mana,
-    marca \texttt{no\_ar = 1} e libera a oportunidade com
-    \texttt{sem\_post}, fora da seção crítica.
-    \item \texttt{thread\_yasuo} (\texttt{yasuo.c}): bloqueia em
-    \texttt{sem\_wait(sem\_oportunidade)}; ao despertar, revalida se
-    ainda há inimigo no ar (\texttt{encontrar\_inimigo\_no\_ar}) antes e
-    depois de esperar por mana, aplica o dano
-    (\texttt{DANO\_ULTIMATE\_YASUO}) e trata a morte do inimigo.
-    \item \texttt{thread\_regeneracao\_mana} (\texttt{sistema.c}): a cada
-    \texttt{INTERVALO\_REGEN\_MANA\_S} segundos regenera a mana de todos
-    os campeões e acorda todas as threads esperando em
-    \texttt{cond\_mana} via \texttt{pthread\_cond\_broadcast}.
-    \item \texttt{thread\_temporizador\_knockup} (\texttt{sistema.c}):
-    varre periodicamente os inimigos suspensos no ar e expira o efeito
-    após \texttt{TEMPO\_EXPIRACAO\_KNOCKUP\_S}.
-    \item \texttt{thread\_respawn} (\texttt{sistema.c}): varre os
-    inimigos mortos e os reativa após \texttt{TEMPO\_RESPAWN\_S}.
-\end{itemize}
-
-\subsection{Estruturas de Dados Compartilhadas}
-
-\textit{Pontos a desenvolver:}
-\begin{itemize}
-    \item Apresentar as structs \texttt{Inimigo} e \texttt{Campeao}
-    definidas em \texttt{combo.h} e as variáveis globais protegidas em
-    \texttt{globais.c}.
-    \item Explicar as funções auxiliares
-    \texttt{escolher\_inimigo\_vivo\_no\_chao} e
-    \texttt{encontrar\_inimigo\_no\_ar}.
+    \item \textbf{\texttt{thread\_malphite}:} Executa em laço contínuo. Aguarda um intervalo aleatório, adquire o \texttt{mutex} e verifica se possui os 60 de mana necessários; caso contrário, bloqueia na variável de condição. Quando as condições são satisfeitas, seleciona aleatoriamente um inimigo vivo no chão, desconta a mana, define \texttt{no\_ar = 1} e registra o instante da ação. Por fim, libera o \texttt{mutex} e incrementa o semáforo para sinalizar a oportunidade ao Yasuo.
+    \item \textbf{\texttt{thread\_yasuo}:} Inicia bloqueada no semáforo. Ao receber o sinal, adquire o \texttt{mutex} e verifica se há algum inimigo no ar. Se a mana for insuficiente, bloqueia na variável de condição. Quando ambas as condições são atendidas (alvo disponível e mana suficiente), desconta 100 de mana, retorna o inimigo ao chão (\texttt{no\_ar = 0}) e aplica 400 de dano. Caso a vida chegue a zero, registra o inimigo como eliminado e salva o instante da morte.
+    \item \textbf{\texttt{thread\_regeneracao\_mana}:} Executa a cada 1 segundo. Adquire o \texttt{mutex}, acrescenta 15 de mana a todos os Malphites e Yasuos (respeitando o limite de 100) e chama \texttt{pthread\_cond\_broadcast} para acordar todas as threads bloqueadas por falta de mana.
+    \item \textbf{\texttt{thread\_temporizador\_knockup}:} Executa a cada 1 segundo. Verifica os \textit{timestamps} de todos os inimigos no ar e, se o tempo decorrido atingir 3 segundos ou mais, retorna o inimigo ao chão.
+    \item \textbf{\texttt{thread\_respawn}:} Executa a cada 1 segundo. Verifica os inimigos eliminados e, decorridos 5 segundos desde a morte, restaura a vida máxima e marca o inimigo como vivo novamente.
 \end{itemize}
 
 \subsection{Primitivas de Sincronização e Justificativa}
 
-\textit{Pontos a desenvolver — justifique a escolha de cada primitiva:}
-\begin{itemize}
-    \item \texttt{mutex\_jogo}: protege todo o estado compartilhado
-    contra acesso concorrente.
-    \item \texttt{cond\_mana}: evita espera ativa por mana, permitindo
-    que Malphites e Yasuos durmam até serem notificados da regeneração.
-    \item \texttt{sem\_oportunidade}: desacopla produtor (Malphite) e
-    consumidor (Yasuo) sem necessidade de \textit{polling}.
-\end{itemize}
+Para coordenar o acesso simultâneo às variáveis compartilhadas, foram utilizadas três primitivas da biblioteca pthreads:
+
+\begin{enumerate}
+    \item \textbf{\texttt{mutex\_jogo}:} Garante a exclusão mútua. Toda thread que precisa ler ou modificar a vida de um inimigo ou a mana de um campeão deve adquirir esse \texttt{mutex} antes de acessar a variável, impedindo que duas threads operem sobre a mesma região de memória simultaneamente.
+    \item \textbf{\texttt{cond\_mana}:} Resolve o problema de espera por recursos. Quando um campeão não possui mana suficiente para agir, ele chama \texttt{pthread\_cond\_wait}, que libera o \texttt{mutex} e suspende a thread sem consumir CPU. Quando a thread de regeneração distribui mana, ela realiza um \textit{broadcast} que acorda todas as threads em espera.
+    \item \textbf{\texttt{sem\_oportunidade}:} Adequado para o papel de notificação do Yasuo. A thread do Yasuo fica bloqueada em \texttt{sem\_wait}, e o Malphite sinaliza via \texttt{sem\_post} após executar o \textit{knock-up}. O semáforo também acumula sinais: se o Malphite agir duas vezes consecutivas antes do Yasuo responder, o contador é incrementado e as oportunidades não são perdidas.
+\end{enumerate}
 
 \subsection{Decisões de Projeto e Casos de Borda}
 
-\textit{Pontos a desenvolver:}
-\begin{itemize}
-    \item Revalidação do alvo após despertar de
-    \texttt{pthread\_cond\_wait} — a oportunidade pode ter desaparecido
-    enquanto a thread esperava por mana.
-    \item Motivo de \texttt{sem\_post} ser chamado fora da região
-    crítica em \texttt{malphite.c}.
-    \item Tratamento de sinais ``obsoletos'' no semáforo, quando um
-    Yasuo acorda tarde demais e a oportunidade já expirou ou foi
-    aproveitada por outro Yasuo.
-\end{itemize}
+Durante a implementação, alguns cenários específicos exigiram atenção para evitar falhas causadas pela concorrência.
+
+A principal decisão de projeto foi incluir uma \textbf{revalidação dupla do alvo} no código do Yasuo. Quando a thread do Yasuo é acordada e identifica um inimigo no ar, mas constata que não possui mana suficiente, ela volta a dormir na variável de condição. O problema é que, nesse intervalo, o tempo do jogo continua avançando: o \textit{knock-up} pode expirar ou outro Yasuo pode ter utilizado a oportunidade. Por isso, logo após o retorno de \texttt{pthread\_cond\_wait}, o código reexecuta \texttt{encontrar\_inimigo\_no\_ar()}. Se o alvo não estiver mais disponível, a ação é abortada e a thread retorna ao semáforo.
+
+Outro ponto relevante foi a posição do \texttt{sem\_post} no código do Malphite. O sinal ao semáforo é emitido \textbf{após} a chamada de \texttt{pthread\_mutex\_unlock}. Caso o sinal fosse enviado antes da liberação do \texttt{mutex}, o Yasuo seria acordado imediatamente, tentaria adquirir a trava e ficaria bloqueado enquanto o Malphite ainda a segurasse. Emitir o sinal após a liberação torna o fluxo mais eficiente.
+
+Por fim, foram tratados os chamados "sinais fantasmas" do semáforo. Quando um inimigo cai por expiração do tempo, o sinal que o Malphite havia postado no semáforo permanece pendente. Na próxima vez que o Yasuo for acordado por esse sinal desatualizado, a função de busca retornará \texttt{-1} (sem alvo disponível). O código detecta essa situação e executa \texttt{continue}, descartando o sinal obsoleto sem provocar erros.
 
 \subsection{Orquestração (main.c)}
 
-\textit{Pontos a desenvolver:}
-\begin{itemize}
-    \item Descrever a criação das threads em \texttt{main.c} e os
-    parâmetros configuráveis do sistema (\texttt{NUM\_MALPHITES},
-    \texttt{NUM\_YASUOS}, \texttt{NUM\_INIMIGOS}).
-    \item (Opcional) Incluir aqui um diagrama de estados do inimigo ou
-    um diagrama de sequência do fluxo Malphite $\to$ semáforo $\to$
-    Yasuo.
-\end{itemize}
+O arquivo \texttt{main.c} é responsável por inicializar as variáveis globais, o \texttt{mutex}, a variável de condição e o semáforo. Em seguida, cria as threads em laços \texttt{for}.
+
+Um ponto importante foi o uso dos vetores \texttt{ids\_malphite} e \texttt{ids\_yasuo} para passar os identificadores às threads. Passar o endereço do contador \texttt{\&i} diretamente seria incorreto, pois as threads são criadas em paralelo com o avanço do laço: todas acabariam lendo o mesmo espaço de memória já sobrescrito e receberiam o mesmo ID. Armazenar os valores em vetores e passar o endereço de cada posição específica garante que cada thread receba seu identificador correto.
 
 % ======================================================================
 % CONCLUSÃO
 % ======================================================================
 \section{Conclusão}
 
-A simulação implementada demonstra, na prática, a coordenação de múltiplas
-threads concorrentes por meio de três primitivas de sincronização
-complementares — mutex, variável de condição e semáforo — aplicadas a um
-cenário inspirado em uma mecânica real de jogo.
+A simulação atingiu o objetivo de demonstrar, na prática, a coordenação de múltiplas threads por meio de \texttt{mutex}, variáveis de condição e semáforos, integrados em um cenário inspirado em regras reais de um jogo. O sistema se manteve estável durante a execução, evitando condições de corrida, e os personagens só executam suas ações quando dispõem dos recursos necessários, sem desperdiçar ciclos de CPU com espera ativa.
 
-\textit{Pontos a desenvolver:}
-\begin{itemize}
-    \item Retomar o objetivo do trabalho e avaliar se foi atingido.
-    \item Apontar as principais dificuldades de projeto (ex.: coordenar
-    três tipos de temporização — mana, knock-up, respawn — sem
-    inconsistências no estado compartilhado).
-    \item Indicar limitações e possíveis melhorias: temporizadores
-    orientados a evento em vez de varredura periódica, métricas de
-    desempenho, testes de carga com mais inimigos/campeões, \textit{fairness}
-    entre Yasuos concorrentes.
-    \item Encerrar com uma reflexão sobre os conceitos de concorrência
-    consolidados na prática.
-\end{itemize}
+A maior dificuldade do projeto foi gerenciar três contagens de tempo independentes: a regeneração de mana, a expiração do \textit{knock-up} e o tempo de respawn dos inimigos. Como esses temporizadores rodam em segundo plano e alteram o estado das variáveis compartilhadas, foi necessário garantir que o Yasuo sempre verificasse o estado atualizado do alvo antes de aplicar o dano, evitando que um ataque fosse executado em um inimigo que já havia retornado ao chão.
+
+Como possível melhoria futura, o controle de tempo poderia ser aprimorado. Atualmente, as threads de sistema acordam a cada 1 segundo (via \texttt{sleep}) e percorrem os vetores integralmente para verificar expirações. Embora funcione adequadamente para um número reduzido de inimigos, em cenários maiores seria mais eficiente utilizar temporizadores orientados a interrupção, que executam o código apenas no momento exato necessário, em vez de realizar varreduras periódicas.
+
 
 % ======================================================================
 % REFERÊNCIAS
